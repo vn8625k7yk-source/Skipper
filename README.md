@@ -54,8 +54,35 @@ Row-level security means a user only sees vessels they are a member of; only own
 and skippers can write trips, tows and positions, and a closed trip can only be
 changed by an owner. Tow tracks are stored as PostGIS lines for map and area queries.
 
-## Not in Phase 0 yet
+## Crew logins and safety sign-off
 
-- Sign-in screen (the schema and policies are ready; the UI comes next)
+Every crew member has their own login, sent as a link by text message.
+
+| Role | Sees |
+| --- | --- |
+| Skipper / owner | Everything |
+| Engineer | Safety documents and planned maintenance |
+| Deck crew | Safety documents only |
+
+On first login, crew complete the **vessel induction** (a walk-round checklist,
+recording who showed them round), then read and tick each **risk assessment and
+SOP** (shooting, hauling, coming fast, processing the catch, mending the net,
+access and egress). Each signature stores the person, time, document, revision and
+the exact words ticked, and can never be edited or deleted. Issuing a new revision
+(`issue_safety_revision`) asks everyone to sign again; `safety_outstanding` shows
+who still has to.
+
+The rules live in `supabase/migrations/0002_crew_safety_signoff.sql` and
+`src/safety/safety.ts`.
+
+## Database checks
+
+```bash
+supabase/tests/run.sh   # throwaway local Postgres + PostGIS; runs every migration and supabase/tests/*.test.sql
+```
+
+## Not built yet
+
+- Sign-in, induction and sign-off screens (database and rules are ready; screens follow once the Supabase project and SMS provider are set up)
 - Offline map tiles (the chart needs signal for the coastline; tracks and tows draw without it)
 - Catch entry, costs, settlement, compliance, weather/tide/AIS (Phases 1–3)
