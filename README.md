@@ -125,3 +125,19 @@ A trip is `fishing` or `guard`. A guard job has a client, site, contract/PO numb
 ## Engineer's checks
 
 Daily checks (each day at sea), trip checks (before each trip) and landing-day maintenance (after each landing). Each item is ticked OK or Problem with a note (`maintenance_check_records`); problems go to the skipper's alerts. Check records can't be edited or deleted.
+
+## Steaming or fishing
+
+From Start trip the boat is logged as steaming. Shoot switches it to fishing. Between tows, if the GPS speed stays over 4 knots for 10 minutes, the app logs steaming again, back-dated to when the run began (a dip under a minute doesn't restart the clock). The next Shoot makes it fishing. Speed, minutes and the fuel rates for each mode are vessel settings (`vessels.steam_speed_kn`, `steam_minutes`, `steam_burn_lph`, `fishing_burn_lph`). The log is in `trip_activity`, and `trip_mode_totals` gives hours and estimated litres per trip. Code: `src/trips/activity.ts`.
+
+## Ports
+
+Departure and landing lists end with "Add new port". An added port is saved for the vessel (`vessel_ports`) and stays on the list. Code: `src/trips/ports.ts`.
+
+## Vessel certificates
+
+Skippers and owners photo a new vessel certificate (survey, liferaft, HRU, EPIRB, medicine chest and so on). The app reads the type and dates, they check them, and `add_vessel_certificate()` saves it, replacing the old one of the same type unless told not to. They can delete old ones. `vessel_certs_due` lists what is expired or due within 45 days for the alerts. Photos go in the private `vessel-certs` bucket. Code: `src/vessel/certs.ts`. The vessel page for this is still to build in the app; it works in the prototype.
+
+## Client DPR forms
+
+`dpr_forms` keeps a client's own daily report form (for example "Brown & May DPR") with its mailing list. Daily reports keep the answers, which form, and when and to whom they were sent. Sending from the app needs an email service (for example Resend) and a sending domain, still to set up.

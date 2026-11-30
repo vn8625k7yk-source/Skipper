@@ -4,6 +4,8 @@ import { Gps, type GpsState } from './gps/sources'
 import { formatPosition, type LatLon } from './gps/geo'
 import { SkipperDB, uuid, type Tow, type Trip } from './db/local'
 import { TripService } from './trips/trips'
+import { DEFAULT_PORTS } from './trips/ports'
+import { currentSegment, modeTotals, type ActivitySegment } from './trips/activity'
 import { ChartView } from './map/ChartView'
 import { conditionsAt } from './conditions/conditions'
 import { pushOutbox, supabase } from './sync/sync'
@@ -27,7 +29,6 @@ function useLive<T>(query: () => Promise<T>, deps: unknown[], initial: T): T {
   return v
 }
 
-const PORTS = ['Peterhead', 'Fraserburgh', 'Macduff', 'Buckie', 'Scrabster', 'Aberdeen']
 const hm = (ms: number) => `${Math.floor(ms / 3600e3)}h ${String(Math.floor(ms % 3600e3 / 60e3)).padStart(2, '0')}m`
 
 export function App() {
@@ -36,6 +37,7 @@ export function App() {
   const [g, setG] = useState<GpsState>(gps.state)
   const [baud, setBaud] = useState(4800)
   const [port, setPort] = useState('Peterhead')
+  const [newPort, setNewPort] = useState<string | null>(null)
   const [follow, setFollow] = useState(true)
   const [msg, setMsg] = useState<string | null>(null)
   const [showRaw, setShowRaw] = useState(false)
@@ -55,6 +57,9 @@ export function App() {
     return [liveTow.shoot_position, ...ps.map(p => [p.lat, p.lon] as LatLon)]
   }, [liveTow?.id], [])
   const queued = useLive(() => db.outbox.count(), [], 0)
+  const ports = useLive<string[]>(() => svc.ports(), [svc], DEFAULT_PORTS)
+  const activity = useLive<ActivitySegment[]>(() => (trip ? svc.activityFor(trip.id) : Promise.resolve([])), [trip?.id], [])
+  const mode = currentSegment(activity)
 
   // try to upload every minute when online
   useEffect(() => {
@@ -70,13 +75,29 @@ export function App() {
   const fixAge = fix && g.source !== 'simulator' ? Math.round((now - fix.at) / 1000) : null
   const stale = fixAge !== null && fixAge > 10
   const tideNow = conditionsAt(clock)
+  const split = modeTotals(activity, clock)
+
+  const portPicker = (id: string, label: string) => (
+    <div className="field"><label htmlFor={id}>{label}</label>
+      <select id={id} value={newPort != null ? '__new' : port} onChange={e => { if (e.target.value === '__new') setNewPort(''); else { setNewPort(null); setPort(e.target.value) } }}>
+        {ports.map(p => <option key={p}>{p}</option>)}
+        <option value="__new">+ Add new port…</option>
+      </select>
+      {newPort != null && (
+        <form className="row gap" onSubmit={e => { e.preventDefault(); run(async () => { const name = await svc.addPort(newPort); setPort(name); setNewPort(null); setMsg(`${name} is on your port list`) }) }}>
+          <input aria-label="New port name" placeholder="Port name, e.g. Lerwick" value={newPort} onChange={e => setNewPort(e.target.value)} autoFocus maxLength={40} />
+          <button type="submit">Add port</button>
+        </form>
+      )}
+    </div>
+  )
 
   return (
     <div className="app">
       <header className="top">
         <div className="brand"><b>Skipper</b><span>BlueView · the digital wheelhouse</span></div>
         <div className="status">
-          <span className={`pill ${trip ? 'sea' : ''}`}>{trip ? `At sea · trip ${trip.number}` : 'In port'}</span>
+          <span className={`pill ${mode?.mode === 'steaming' ? 'steam' : trip ? 'sea' : ''}`}>{trip ? `${mode?.mode === 'fishing' ? 'Fishing' : 'Steaming'} · ${hm(clock - (mode?.started_at ?? trip.started_at))} · trip ${trip.number}` : 'In port'}</span>
           {liveTow && <span className="pill tow">Towing · tow {liveTow.number}</span>}
         </div>
       </header>
@@ -108,9 +129,8 @@ export function App() {
           ) : (
             <div className="card">
               <span className="label">New trip</span>
-              <div className="field"><label htmlFor="dep">Departure port</label>
-                <select id="dep" value={port} onChange={e => setPort(e.target.value)}>{PORTS.map(p => <option key={p}>{p}</option>)}</select></div>
-              <button className="primary" onClick={() => run(() => svc.startTrip({ departurePort: port, at: clock }), 'Trip started. Safe fishing.')}>Start trip</button>
+              {portPicker('dep', 'Departure port')}
+              <button className="primary" disabled={newPort != null} onClick={() => run(() => svc.startTrip({ departurePort: port, at: clock }), 'Trip started. Safe fishing.')}>Start trip</button>
             </div>
           )}
 
@@ -125,7 +145,9 @@ export function App() {
                   </li>
                 ))}
               </ul>
-              {!liveTow && <button className="danger" onClick={() => run(() => svc.endTrip(port, clock), 'Trip ended')}>End trip</button>}
+              <p className="sub">Steaming {hm(split.steamingMs)} · {split.steamLitres} L est. · Fishing {hm(split.fishingMs)} · {split.fishLitres} L est.</p>
+              {!liveTow && portPicker('land', 'Landing port')}
+              {!liveTow && <button className="danger" disabled={newPort != null} onClick={() => run(() => svc.endTrip(port, clock), 'Trip ended')}>End trip</button>}
             </div>
           )}
 

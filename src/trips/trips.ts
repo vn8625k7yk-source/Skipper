@@ -1,6 +1,8 @@
 import type { Fix } from '../gps/nmea'
 import { trackLengthNm, type LatLon } from '../gps/geo'
-import { type SkipperDB, type Trip, type Tow, uuid } from '../db/local'
+import { type SkipperDB, type SyncTable, type Trip, type Tow, uuid } from '../db/local'
+import { DEFAULT_MODE_SETTINGS, SteamWatch, currentSegment, type ActivitySegment, type Mode, type ModeSettings } from './activity'
+import { findPort, portList, tidyPortName } from './ports'
 import { conditionsAt } from '../conditions/conditions'
 
 /** How often a position is logged: every 30 s at sea, every 15 s while a tow is in the water. */
@@ -8,7 +10,52 @@ export const LOG_INTERVAL_MS = { atSea: 30_000, towing: 15_000 }
 
 export class TripService {
   private lastLogged = 0
-  constructor(private db: SkipperDB, private vesselId: string) {}
+  private steam: SteamWatch
+  constructor(private db: SkipperDB, private vesselId: string, modeSettings: ModeSettings = DEFAULT_MODE_SETTINGS) {
+    this.steam = new SteamWatch(modeSettings)
+  }
+
+  setModeSettings(s: ModeSettings) { this.steam.setSettings(s) }
+
+  activityFor(tripId: string) {
+    return this.db.activity.where('trip_id').equals(tripId).sortBy('started_at')
+  }
+
+  /** Closes the open segment and opens one in the new mode (nothing happens if already in that mode). */
+  private async setMode(tripId: string, mode: Mode, at: number, auto: boolean) {
+    const open = currentSegment(await this.activityFor(tripId))
+    if (open?.mode === mode) return
+    await this.db.transaction('rw', this.db.activity, this.db.outbox, async () => {
+      if (open) {
+        const closed = { ...open, ended_at: Math.max(open.started_at, at) }
+        await this.db.activity.put(closed)
+        await this.queue('trip_activity', closed)
+      }
+      const seg: ActivitySegment = { id: uuid(), trip_id: tripId, mode, started_at: at, ended_at: null, auto }
+      await this.db.activity.add(seg)
+      await this.queue('trip_activity', seg)
+    })
+  }
+
+  /** Ports for the departure and landing lists: built-in ones plus any this vessel added. */
+  async ports() {
+    const added = await this.db.ports.where('vessel_id').equals(this.vesselId).sortBy('added_at')
+    return portList(added.map(p => p.name))
+  }
+
+  /** Adds a port to the vessel's list and returns its name as listed (an existing one if already there). */
+  async addPort(raw: string) {
+    const name = tidyPortName(raw)
+    if (!name) throw new Error('Type the port name first.')
+    const have = findPort(await this.ports(), name)
+    if (have) return have
+    const row = { id: uuid(), vessel_id: this.vesselId, name, added_at: Date.now() }
+    await this.db.transaction('rw', this.db.ports, this.db.outbox, async () => {
+      await this.db.ports.add(row)
+      await this.queue('vessel_ports', row)
+    })
+    return name
+  }
 
   activeTrip() {
     return this.db.trips.where('vessel_id').equals(this.vesselId).filter(t => t.ended_at === null).first()
@@ -36,6 +83,8 @@ export class TripService {
       await this.db.trips.add(trip)
       await this.queue('trips', trip)
     })
+    this.steam.reset()
+    await this.setMode(trip.id, 'steaming', at, false)
     return trip
   }
 
@@ -54,6 +103,7 @@ export class TripService {
       await this.db.tows.add(tow)
       await this.queue('tows', tow)
     })
+    await this.setMode(trip.id, 'fishing', fix.at, false)
     await this.logPosition(fix, true)
     return tow
   }
@@ -86,9 +136,15 @@ export class TripService {
     if (!trip) throw new Error('No active trip.')
     if (await this.activeTow(trip.id)) throw new Error('Haul the tow before ending the trip.')
     const done = { ...trip, ended_at: at, landing_port: landingPort ?? null }
-    await this.db.transaction('rw', this.db.trips, this.db.outbox, async () => {
+    await this.db.transaction('rw', this.db.trips, this.db.activity, this.db.outbox, async () => {
       await this.db.trips.put(done)
       await this.queue('trips', done)
+      const open = currentSegment(await this.db.activity.where('trip_id').equals(trip.id).toArray())
+      if (open) {
+        const closed = { ...open, ended_at: Math.max(open.started_at, at) }
+        await this.db.activity.put(closed)
+        await this.queue('trip_activity', closed)
+      }
     })
     return done
   }
@@ -98,6 +154,9 @@ export class TripService {
     const trip = await this.activeTrip()
     if (!trip) return false
     const towing = !!(await this.activeTow(trip.id))
+    const mode = currentSegment(await this.activityFor(trip.id))?.mode ?? 'steaming'
+    const since = this.steam.update(fix.sog, fix.at, mode, towing)
+    if (since != null) await this.setMode(trip.id, 'steaming', since, true)
     const every = towing ? LOG_INTERVAL_MS.towing : LOG_INTERVAL_MS.atSea
     if (fix.at - this.lastLogged < every) return false
     await this.logPosition(fix)
@@ -114,7 +173,7 @@ export class TripService {
     })
   }
 
-  private queue(table: 'trips' | 'tows' | 'positions', row: object) {
+  private queue(table: SyncTable, row: object) {
     return this.db.outbox.add({ table, op: 'upsert', row: { ...row }, queued_at: Date.now(), attempts: 0 })
   }
 }
