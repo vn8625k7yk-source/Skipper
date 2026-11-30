@@ -108,3 +108,20 @@ Each trip start, shoot and haul saves a conditions record (`src/conditions`):
 - **Next, when online:** tide times, heights and flood/ebb from the UK Hydrographic Office Admiralty Tidal API, and wind, sea state and swell from Open-Meteo (Met Office models for UK waters). The fields are already in the record (null until then).
 
 In Supabase the tow's `tide_cycle`, `days_since_springs`, `days_since_neaps` and `spring_ratio` are columns, so catch can be compared by springs and neaps.
+
+## Crew details, certificates and approved for sea
+
+Migration 0004 and `src/crew`:
+
+- **Crew details** (`crew_profiles`): address, date of birth and next of kin, with the consent words they agreed to. **Medication** is health data and sits in `crew_medical`. Only the person and the vessel's skippers and owners can read either.
+- **GDPR**: crew can erase their own details at any time (`erase_my_personal_data`). Removing someone (`remove_member`) ends their access at once, and `purge_former_crew_personal_data` deletes their details 12 months later (runs nightly with pg_cron). Signatures and certificates are kept as the safety record.
+- **Certificates** (`crew_certificates`, photos in the private `crew-certs` bucket): type, course date, expiry. Skippers and owners add and remove them; crew can add their own. Each vessel sets its required list (`vessel_required_certs`; default Sea Survival, Fire Fighting, First Aid, Safety Awareness, Medical ENG1).
+- **Approved for sea** (`sea_readiness`, `crew_sea_readiness`): details given, required certificates in date, induction done, every RA/SOP signed, and the skipper has confirmed them. Only approved crew can be ticked aboard a trip (`trip_crew`).
+
+## Guard jobs
+
+A trip is `fishing` or `guard`. A guard job has a client, site, contract/PO number and day rate. The skipper signs a **daily progress report** each day (`daily_progress_reports`), with position, weather, tide and springs/neaps filled in by the app. Clients sometimes have their own DPR form; support for client templates comes later.
+
+## Engineer's checks
+
+Daily checks (each day at sea), trip checks (before each trip) and landing-day maintenance (after each landing). Each item is ticked OK or Problem with a note (`maintenance_check_records`); problems go to the skipper's alerts. Check records can't be edited or deleted.
