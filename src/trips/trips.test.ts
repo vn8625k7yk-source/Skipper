@@ -1,0 +1,63 @@
+import 'fake-indexeddb/auto'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { SkipperDB } from '../db/local'
+import { TripService } from './trips'
+import type { Fix } from '../gps/nmea'
+
+const T0 = Date.UTC(2026, 10, 30, 6, 0, 0)
+const fix = (min: number, lat: number, lon = -0.95): Fix => ({ at: T0 + min * 60_000, lat, lon, sog: 3, cog: 0 })
+
+let db: SkipperDB, svc: TripService
+beforeEach(async () => {
+  db = new SkipperDB(`test-${Math.random()}`)
+  svc = new TripService(db, 'vessel-1')
+})
+
+describe('trip, shoot and haul', () => {
+  it('numbers trips per year and refuses a second active trip', async () => {
+    const t = await svc.startTrip({ at: T0, departurePort: 'Peterhead' })
+    expect(t.number).toBe(1)
+    await expect(svc.startTrip({ at: T0 })).rejects.toThrow(/already running/)
+  })
+
+  it('records a tow with its track, distance and average speed', async () => {
+    await svc.startTrip({ at: T0 })
+    const tow = await svc.shoot(fix(0, 57.9))
+    expect(tow.number).toBe(1)
+    // 3 hours north at 1 minute of latitude every 20 minutes = 3 nm/h
+    for (let m = 15; m < 180; m += 15) await svc.onFix(fix(m, 57.9 + m / 20 / 60))
+    const done = await svc.haul(fix(180, 57.9 + 9 / 60))
+    expect(done.haul_at).toBe(T0 + 180 * 60_000)
+    expect(done.track.length).toBeGreaterThan(10)
+    expect(done.distance_nm).toBeCloseTo(9, 1)
+    expect(done.speed_kn).toBeCloseTo(3, 1)
+  })
+
+  it('refuses to shoot twice or end the trip with gear in the water', async () => {
+    await svc.startTrip({ at: T0 })
+    await svc.shoot(fix(0, 57.9))
+    await expect(svc.shoot(fix(1, 57.9))).rejects.toThrow(/Haul it first/)
+    await expect(svc.endTrip('Peterhead')).rejects.toThrow(/Haul the tow/)
+  })
+
+  it('logs positions at sea every 30 s, every 15 s while towing, never in port', async () => {
+    expect(await svc.onFix(fix(0, 57.5))).toBe(false) // no trip
+    await svc.startTrip({ at: T0 })
+    expect(await svc.onFix({ ...fix(0, 57.5), at: T0 + 1_000 })).toBe(true)
+    expect(await svc.onFix({ ...fix(0, 57.5), at: T0 + 20_000 })).toBe(false)
+    expect(await svc.onFix({ ...fix(0, 57.5), at: T0 + 31_000 })).toBe(true)
+    await svc.shoot({ ...fix(0, 57.5), at: T0 + 40_000 })
+    expect(await svc.onFix({ ...fix(0, 57.5), at: T0 + 56_000 })).toBe(true)
+  })
+
+  it('queues every write for upload', async () => {
+    await svc.startTrip({ at: T0 })
+    await svc.shoot(fix(0, 57.9))
+    await svc.haul(fix(60, 57.95))
+    await svc.endTrip('Fraserburgh', T0 + 2 * 3600e3)
+    const tables = (await db.outbox.toArray()).map(o => o.table)
+    expect(tables.filter(t => t === 'trips')).toHaveLength(2)
+    expect(tables.filter(t => t === 'tows')).toHaveLength(2)
+    expect(tables.filter(t => t === 'positions').length).toBeGreaterThanOrEqual(2)
+  })
+})
