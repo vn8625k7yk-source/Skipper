@@ -1,6 +1,7 @@
 import type { Fix } from '../gps/nmea'
 import { trackLengthNm, type LatLon } from '../gps/geo'
 import { type SkipperDB, type Trip, type Tow, uuid } from '../db/local'
+import { conditionsAt } from '../conditions/conditions'
 
 /** How often a position is logged: every 30 s at sea, every 15 s while a tow is in the water. */
 export const LOG_INTERVAL_MS = { atSea: 30_000, towing: 15_000 }
@@ -29,6 +30,7 @@ export class TripService {
       id: uuid(), vessel_id: this.vesselId, number: thisYear + 1, skipper_id: opts.skipperId ?? null,
       started_at: at, ended_at: null, departure_port: opts.departurePort ?? null, landing_port: null,
       target_species: opts.targetSpecies ?? null, fuel_onboard_start: opts.fuelOnboard ?? null,
+      start_conditions: conditionsAt(at),
     }
     await this.db.transaction('rw', this.db.trips, this.db.outbox, async () => {
       await this.db.trips.add(trip)
@@ -46,6 +48,7 @@ export class TripService {
     const tow: Tow = {
       id: uuid(), trip_id: trip.id, number: n, shoot_at: fix.at, haul_at: null,
       shoot_position: pos, haul_position: null, track: [pos], speed_kn: fix.sog, heading: fix.cog, distance_nm: null,
+      shoot_conditions: conditionsAt(fix.at), haul_conditions: null,
     }
     await this.db.transaction('rw', this.db.tows, this.db.outbox, async () => {
       await this.db.tows.add(tow)
@@ -69,6 +72,7 @@ export class TripService {
     const done: Tow = {
       ...tow, haul_at: fix.at, haul_position: [fix.lat, fix.lon], track,
       distance_nm: +distance.toFixed(2), speed_kn: hrs > 0 ? +(distance / hrs).toFixed(2) : tow.speed_kn,
+      haul_conditions: conditionsAt(fix.at),
     }
     await this.db.transaction('rw', this.db.tows, this.db.outbox, async () => {
       await this.db.tows.put(done)

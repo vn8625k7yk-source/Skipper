@@ -33,6 +33,16 @@ describe('trip, shoot and haul', () => {
     expect(done.speed_kn).toBeCloseTo(3, 1)
   })
 
+  it('saves moon and springs/neaps with the trip, the shoot and the haul', async () => {
+    const trip = await svc.startTrip({ at: T0 })
+    expect(trip.start_conditions?.tide_label).toBeTruthy()
+    const tow = await svc.shoot(fix(0, 57.9))
+    expect(['springs', 'taking off', 'neaps', 'making']).toContain(tow.shoot_conditions?.tide_cycle)
+    expect(tow.haul_conditions).toBeNull()
+    const done = await svc.haul(fix(180, 57.95))
+    expect(done.haul_conditions!.days_since_springs).toBeCloseTo(tow.shoot_conditions!.days_since_springs + 0.1, 0)
+  })
+
   it('refuses to shoot twice or end the trip with gear in the water', async () => {
     await svc.startTrip({ at: T0 })
     await svc.shoot(fix(0, 57.9))
