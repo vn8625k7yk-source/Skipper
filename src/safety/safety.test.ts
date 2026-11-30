@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canSee, mustDoInductionFirst, outstanding, statement, statusOf, type Ack, type SafetyDoc } from './safety'
+import { canSee, mustDoInductionFirst, nameMatches, outstanding, statement, statusOf, type Ack, type SafetyDoc } from './safety'
 
 const all = ['skipper', 'engineer', 'crew'] as const
 const docs: SafetyDoc[] = [
@@ -47,5 +47,13 @@ describe('sign-off status', () => {
   it('records the exact words ticked, with the revision', () => {
     expect(statement(docs[0])).toBe('I have read and understood this standard operating procedure (revision 2) and I am happy to work to it.')
     expect(statement(docs[2])).toMatch(/shown round the vessel/)
+  })
+})
+
+describe('typed-name signature', () => {
+  it('accepts the joined name regardless of case and spacing, rejects anything else', () => {
+    expect(nameMatches(' jamie  ross ', 'Jamie Ross')).toBe(true)
+    expect(nameMatches('J Ross', 'Jamie Ross')).toBe(false)
+    expect(nameMatches('', '')).toBe(false)
   })
 })

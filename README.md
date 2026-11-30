@@ -56,7 +56,11 @@ changed by an owner. Tow tracks are stored as PostGIS lines for map and area que
 
 ## Crew logins and safety sign-off
 
-Every crew member has their own login, sent as a link by text message.
+No texts and no cost: the skipper shares one **join link** in the crew WhatsApp
+group (`new_join_link()` makes a fresh one and stops the old one). Each crew member
+opens it on their own phone, which signs in anonymously and is remembered, types
+their name (`join_vessel()`), and is added as deck crew **pending approval**. The
+skipper confirms who they are and sets their role (`approve_member()`).
 
 | Role | Sees |
 | --- | --- |
@@ -64,11 +68,12 @@ Every crew member has their own login, sent as a link by text message.
 | Engineer | Safety documents and planned maintenance |
 | Deck crew | Safety documents only |
 
-On first login, crew complete the **vessel induction** (a walk-round checklist,
+Crew complete the **vessel induction** (a walk-round checklist,
 recording who showed them round), then read and tick each **risk assessment and
 SOP** (shooting, hauling, coming fast, processing the catch, mending the net,
-access and egress). Each signature stores the person, time, document, revision and
-the exact words ticked, and can never be edited or deleted. Issuing a new revision
+access and egress), signing each by **typing their name**, which must match the name
+they joined with. Each signature stores the person, typed name, time, document,
+revision and the exact words ticked, and can never be edited or deleted. Issuing a new revision
 (`issue_safety_revision`) asks everyone to sign again; `safety_outstanding` shows
 who still has to.
 
@@ -83,6 +88,6 @@ supabase/tests/run.sh   # throwaway local Postgres + PostGIS; runs every migrati
 
 ## Not built yet
 
-- Sign-in, induction and sign-off screens (database and rules are ready; screens follow once the Supabase project and SMS provider are set up)
+- Join, induction and sign-off screens (database and rules are ready; screens follow once the Supabase project is set up, with anonymous sign-in turned on)
 - Offline map tiles (the chart needs signal for the coastline; tracks and tows draw without it)
 - Catch entry, costs, settlement, compliance, weather/tide/AIS (Phases 1–3)

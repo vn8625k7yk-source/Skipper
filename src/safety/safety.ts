@@ -68,3 +68,7 @@ export function statement(doc: SafetyDoc): string {
   const what = doc.kind === 'sop' ? 'standard operating procedure' : 'risk assessment'
   return `I have read and understood this ${what} (revision ${doc.currentRev}) and I am happy to work to it.`
 }
+
+/** The signature is the name typed; it must match the name the person joined with (case and spaces ignored). */
+export const nameMatches = (typed: string, joinedAs: string) =>
+  typed.trim().replace(/\s+/g, ' ').toLowerCase() === joinedAs.trim().replace(/\s+/g, ' ').toLowerCase() && typed.trim() !== ''
