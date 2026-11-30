@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie'
 import type { LatLon } from '../gps/geo'
+import type { Conditions } from '../conditions/conditions'
 
 /**
  * On-device database. Everything is written here first so the wheelhouse keeps
@@ -18,6 +19,8 @@ export interface Trip {
   landing_port: string | null
   target_species: string | null
   fuel_onboard_start: number | null
+  /** moon, springs/neaps (and later tide and weather) when the trip started */
+  start_conditions?: Conditions | null
 }
 
 export interface Tow {
@@ -32,6 +35,9 @@ export interface Tow {
   speed_kn: number | null
   heading: number | null
   distance_nm: number | null
+  /** moon, springs/neaps (and later tide and weather) at shoot and haul */
+  shoot_conditions?: Conditions | null
+  haul_conditions?: Conditions | null
 }
 
 export interface Position {

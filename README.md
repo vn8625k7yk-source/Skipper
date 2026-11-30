@@ -99,3 +99,12 @@ supabase/tests/run.sh   # throwaway local Postgres + PostGIS; runs every migrati
 - **OpenSeaMap** buoys, lights and beacons from zoom 9.
 - **Save chart for offline**: before sailing, press it with the fishing area on screen. The tiles are kept in the browser, and the service worker (`public/sw.js`, production builds only) serves them at sea. Tiles seen while online are kept too.
 - Not for navigation. The approved chart plotter stays the primary means of navigation.
+
+## Tide and weather conditions
+
+Each trip start, shoot and haul saves a conditions record (`src/conditions`):
+
+- **Now, worked out offline from the date:** moon phase, springs/neaps state (springs, taking off, neaps, making), days since and until springs and neaps, and a spring ratio (1 = top of springs, 0 = bottom of neaps). Springs are taken as 1.5 days after new or full moon (`SPRINGS_LAG_DAYS`).
+- **Next, when online:** tide times, heights and flood/ebb from the UK Hydrographic Office Admiralty Tidal API, and wind, sea state and swell from Open-Meteo (Met Office models for UK waters). The fields are already in the record (null until then).
+
+In Supabase the tow's `tide_cycle`, `days_since_springs`, `days_since_neaps` and `spring_ratio` are columns, so catch can be compared by springs and neaps.

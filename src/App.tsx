@@ -5,6 +5,7 @@ import { formatPosition, type LatLon } from './gps/geo'
 import { SkipperDB, uuid, type Tow, type Trip } from './db/local'
 import { TripService } from './trips/trips'
 import { ChartView } from './map/ChartView'
+import { conditionsAt } from './conditions/conditions'
 import { pushOutbox, supabase } from './sync/sync'
 
 const db = new SkipperDB()
@@ -68,6 +69,7 @@ export function App() {
   const clock = g.source === 'simulator' && fix ? fix.at : now
   const fixAge = fix && g.source !== 'simulator' ? Math.round((now - fix.at) / 1000) : null
   const stale = fixAge !== null && fixAge > 10
+  const tideNow = conditionsAt(clock)
 
   return (
     <div className="app">
@@ -86,6 +88,7 @@ export function App() {
             {fix ? <>{formatPosition(fix.lat, fix.lon)}<br />SOG {fix.sog?.toFixed(1) ?? '–'} kn · COG {fix.cog != null ? String(Math.round(fix.cog)).padStart(3, '0') + '°' : '–'}</> : 'No GPS fix'}
             {g.quality && <><br />{g.quality.satellites} sats{g.quality.hdop != null && ` · HDOP ${g.quality.hdop}`}</>}
             {stale && <><br /><span className="bad">Fix {fixAge}s old</span></>}
+            <br /><span className="accent">{tideNow.tide_label}</span> · {tideNow.moon_phase}
           </div>
           <label className="follow"><input type="checkbox" checked={follow} onChange={e => setFollow(e.target.checked)} /> Follow boat</label>
         </section>
@@ -96,6 +99,7 @@ export function App() {
               <div className="card towstat">
                 <div className="row"><span className="label">Tow {liveTow.number} in the water</span><span className="mono accent">{hm(clock - liveTow.shoot_at)}</span></div>
                 <p className="sub">Shot {new Date(liveTow.shoot_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} at {formatPosition(...liveTow.shoot_position)}</p>
+                {liveTow.shoot_conditions && <p className="sub">{liveTow.shoot_conditions.tide_label} · {liveTow.shoot_conditions.days_since_springs} days since springs, {liveTow.shoot_conditions.days_since_neaps} since neaps</p>}
                 <button className="haul" disabled={!fix} onClick={() => run(() => svc.haul(fix!), `Tow ${liveTow.number} hauled`)}>Haul</button>
               </div>
             ) : (
