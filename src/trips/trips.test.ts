@@ -71,3 +71,33 @@ describe('trip, shoot and haul', () => {
     expect(tables.filter(t => t === 'positions').length).toBeGreaterThanOrEqual(2)
   })
 })
+
+describe('steaming and fishing', () => {
+  const at = (min: number, sog: number, lat = 57.9): Fix => ({ at: T0 + min * 60_000, lat, lon: -0.95, sog, cog: 0 })
+  it('steams from the start, fishes from Shoot, steams again after 10 min over 4 kn', async () => {
+    const trip = await svc.startTrip({ at: T0 })
+    await svc.shoot(at(120, 3))
+    await svc.haul(at(300, 3))
+    for (let m = 301; m <= 320; m++) await svc.onFix(at(m, m < 305 ? 2 : 9.5))
+    await svc.endTrip('Buckie', T0 + 400 * 60_000)
+    const segs = await svc.activityFor(trip.id)
+    expect(segs.map(s => [s.mode, (s.started_at - T0) / 60_000, s.ended_at && (s.ended_at - T0) / 60_000, s.auto])).toEqual([
+      ['steaming', 0, 120, false],
+      ['fishing', 120, 305, false],
+      ['steaming', 305, 400, true],
+    ])
+    expect((await db.outbox.toArray()).some(i => i.table === 'trip_activity')).toBe(true)
+  })
+})
+
+describe('ports', () => {
+  it('adds a port once and keeps it on the list', async () => {
+    expect(await svc.addPort('  lerwick')).toBe('Lerwick')
+    expect(await svc.addPort('LERWICK')).toBe('Lerwick')
+    expect(await svc.addPort('buckie')).toBe('Buckie')
+    const list = await svc.ports()
+    expect(list.at(-1)).toBe('Lerwick')
+    expect(list.filter(p => p === 'Lerwick')).toHaveLength(1)
+    expect(await new TripService(db, 'other-vessel').ports()).not.toContain('Lerwick')
+  })
+})

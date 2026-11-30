@@ -19,6 +19,7 @@ body { background: var(--abyss); color: var(--foam); font-family: var(--body); f
 .pill { font-weight: 700; letter-spacing: .1em; font-size: 12px; padding: 4px 11px; border-radius: 999px; text-transform: uppercase; border: 1px solid var(--line); color: var(--mist) }
 .pill.sea { color: var(--sea); border-color: var(--sea) }
 .pill.tow { color: var(--signal); border-color: var(--signal) }
+.pill.steam { color: #8fb0ff; border-color: #8fb0ff }
 .wheel { flex: 1; min-height: 0; display: grid; gap: 14px; padding: 14px 0; grid-template-columns: 1fr }
 @media (min-width: 900px) { .wheel { grid-template-columns: minmax(0, 1.8fr) minmax(320px, 1fr) } }
 .chartwrap { position: relative; min-height: 420px; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: #0a1d33 }

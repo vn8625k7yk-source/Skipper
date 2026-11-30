@@ -1,6 +1,7 @@
 import Dexie, { type Table } from 'dexie'
 import type { LatLon } from '../gps/geo'
 import type { Conditions } from '../conditions/conditions'
+import type { ActivitySegment } from '../trips/activity'
 
 /**
  * On-device database. Everything is written here first so the wheelhouse keeps
@@ -50,9 +51,21 @@ export interface Position {
   cog: number | null
 }
 
+/** A port the vessel added to the list (built-in ports are in trips/ports.ts). */
+export interface VesselPort {
+  id: string
+  vessel_id: string
+  name: string
+  added_at: number
+}
+
+export type { ActivitySegment }
+
+export type SyncTable = 'trips' | 'tows' | 'trip_activity' | 'positions' | 'vessel_ports'
+
 export interface OutboxItem {
   id?: number
-  table: 'trips' | 'tows' | 'positions'
+  table: SyncTable
   op: 'upsert'
   row: Record<string, unknown>
   queued_at: number
@@ -64,6 +77,8 @@ export class SkipperDB extends Dexie {
   tows!: Table<Tow, string>
   positions!: Table<Position, number>
   outbox!: Table<OutboxItem, number>
+  activity!: Table<ActivitySegment, string>
+  ports!: Table<VesselPort, string>
 
   constructor(name = 'skipper') {
     super(name)
@@ -72,6 +87,10 @@ export class SkipperDB extends Dexie {
       tows: 'id, trip_id, shoot_at',
       positions: '++id, [vessel_id+at], at',
       outbox: '++id, queued_at',
+    })
+    this.version(2).stores({
+      activity: 'id, trip_id, started_at',
+      ports: 'id, vessel_id',
     })
   }
 }

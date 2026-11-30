@@ -27,6 +27,13 @@ describe('outbox upload', () => {
     expect(row).not.toHaveProperty('shoot_position')
   })
 
+  it('maps steaming/fishing and added ports', () => {
+    expect(toRemote({ table: 'trip_activity', op: 'upsert', queued_at: 0, attempts: 0, row: { id: 'a', started_at: T0, ended_at: null, mode: 'steaming' } }))
+      .toMatchObject({ started_at: '2026-11-30T06:00:00.000Z', ended_at: null })
+    expect(toRemote({ table: 'vessel_ports', op: 'upsert', queued_at: 0, attempts: 0, row: { id: 'p', name: 'Lerwick', added_at: T0 } }))
+      .toEqual({ id: 'p', name: 'Lerwick', added_at: '2026-11-30T06:00:00.000Z' })
+  })
+
   it('sends trips before tows, keeps only the latest version of a row, and empties the outbox', async () => {
     const db = new SkipperDB(`t-${Math.random()}`)
     const svc = new TripService(db, 'v1')
@@ -36,7 +43,9 @@ describe('outbox upload', () => {
     const client = fakeClient()
     const res = await pushOutbox(db, client as any)
     expect(res.left).toBe(0)
-    expect(client.calls.map(c => c.table)).toEqual(['trips', 'tows', 'positions'])
+    expect(client.calls.map(c => c.table)).toEqual(['trips', 'tows', 'trip_activity', 'positions'])
+    const acts = client.calls.find(c => c.table === 'trip_activity')!.rows
+    expect(acts.map(a => [a.mode, a.ended_at])).toEqual([['steaming', '2026-11-30T06:01:00.000Z'], ['fishing', null]])
     const tows = client.calls.find(c => c.table === 'tows')!.rows
     expect(tows).toHaveLength(1)
     expect(tows[0].haul_lat).toBe(57.95)
@@ -47,7 +56,7 @@ describe('outbox upload', () => {
     await new TripService(db, 'v1').startTrip({ at: T0 })
     const res = await pushOutbox(db, fakeClient('trips') as any)
     expect(res.error).toBe('offline')
-    expect(res.left).toBe(1)
-    expect((await db.outbox.toArray())[0].attempts).toBe(1)
+    expect(res.left).toBe(2) // the trip and its first steaming segment
+    expect((await db.outbox.toArray()).find(i => i.table === 'trips')!.attempts).toBe(1)
   })
 })
