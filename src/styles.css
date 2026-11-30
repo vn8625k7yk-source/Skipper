@@ -46,6 +46,7 @@ button.shoot { background: var(--good); color: #04210f; border-color: var(--good
 button.haul { background: var(--bad); color: #2a0606; border-color: var(--bad); font-size: 28px; padding: 18px }
 button.danger { background: transparent; color: var(--bad); border-color: #6b2a35 }
 button.ghost { background: transparent }
+button.small { padding: 7px 10px; font-size: 12px; border-radius: 9px; background: rgba(7, 21, 38, .88) }
 button.link { background: none; border: 0; padding: 0; color: var(--sea); text-transform: none; letter-spacing: 0; font-weight: 400; align-self: flex-start }
 .list { list-style: none; margin: 0; padding: 0 }
 .item { display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line) }
@@ -55,3 +56,5 @@ button.link { background: none; border: 0; padding: 0; color: var(--sea); text-t
 .raw { margin: 0; max-height: 180px; overflow: auto; font-family: var(--mono); font-size: 11px; background: var(--abyss); border: 1px solid var(--line); border-radius: 8px; padding: 8px; white-space: pre }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--foam); color: var(--abyss); padding: 10px 16px; border-radius: 10px; font-weight: 600; cursor: pointer; z-index: 10 }
 .boat { pointer-events: none }
+.offline { position: absolute; right: 10px; bottom: 34px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; z-index: 2 }
+.offline .sub { background: rgba(7, 21, 38, .85); padding: 2px 8px; border-radius: 6px; font-size: 12px }

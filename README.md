@@ -91,3 +91,11 @@ supabase/tests/run.sh   # throwaway local Postgres + PostGIS; runs every migrati
 - Join, induction and sign-off screens (database and rules are ready; screens follow once the Supabase project is set up, with anonymous sign-in turned on)
 - Offline map tiles (the chart needs signal for the coastline; tracks and tows draw without it)
 - Catch entry, costs, settlement, compliance, weather/tide/AIS (Phases 1–3)
+
+## Chart
+
+- **Built-in coastline** (`public/coastline/uk-land.geojson`, Natural Earth 1:10m, public domain) always draws, even with no signal.
+- **OpenStreetMap** detail from OpenFreeMap (no API key) draws over it when online: harbours, piers, rivers, place names.
+- **OpenSeaMap** buoys, lights and beacons from zoom 9.
+- **Save chart for offline**: before sailing, press it with the fishing area on screen. The tiles are kept in the browser, and the service worker (`public/sw.js`, production builds only) serves them at sea. Tiles seen while online are kept too.
+- Not for navigation. The approved chart plotter stays the primary means of navigation.
