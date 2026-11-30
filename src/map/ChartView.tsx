@@ -1,36 +1,17 @@
-import { useEffect, useRef } from 'react'
-import maplibregl, { type GeoJSONSource, type StyleSpecification } from 'maplibre-gl'
+import { useEffect, useRef, useState } from 'react'
+import maplibregl, { type GeoJSONSource } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import type { Fix } from '../gps/nmea'
 import type { Tow } from '../db/local'
 import type { LatLon } from '../gps/geo'
+import { chartStyle, OPENFREEMAP_TILEJSON, OPENSEAMAP_TILES } from './style'
+import { deepestZoomWithin, saveArea, vectorTileTemplate, type SaveProgress } from './offline'
 
 /**
- * Dark marine chart: OpenFreeMap vector land/water (no key needed) with the
- * OpenSeaMap seamark overlay. If the tiles can't load (no signal), the navy
- * background, own track and tows still draw. Offline tile caching is a follow-up.
+ * Live chart: built-in coastline (always works), OpenStreetMap detail and
+ * OpenSeaMap buoys and lights when tiles are available, then the tows and the boat.
+ * "Save chart for offline" keeps the tiles for the area on screen for use at sea.
  */
-const style: StyleSpecification = {
-  version: 8,
-  glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
-  sources: {
-    base: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' },
-    seamarks: { type: 'raster', tiles: ['https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 18,
-      attribution: '© OpenSeaMap contributors' },
-  },
-  layers: [
-    { id: 'sea', type: 'background', paint: { 'background-color': '#0a1d33' } },
-    { id: 'land', type: 'fill', source: 'base', 'source-layer': 'landcover', paint: { 'fill-color': '#22344a' } },
-    { id: 'landuse', type: 'fill', source: 'base', 'source-layer': 'landuse', paint: { 'fill-color': '#22344a' } },
-    { id: 'water', type: 'fill', source: 'base', 'source-layer': 'water', paint: { 'fill-color': '#0a1d33' } },
-    { id: 'coast', type: 'line', source: 'base', 'source-layer': 'water', paint: { 'line-color': '#3a5677', 'line-width': 0.8 } },
-    { id: 'places', type: 'symbol', source: 'base', 'source-layer': 'place', filter: ['in', ['get', 'class'], ['literal', ['city', 'town', 'village']]],
-      layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': 12 },
-      paint: { 'text-color': '#c3d3e4', 'text-halo-color': '#071526', 'text-halo-width': 1.2 } },
-    { id: 'seamarks', type: 'raster', source: 'seamarks', minzoom: 9 },
-  ],
-}
-
 const line = (coords: LatLon[]) => coords.map(([lat, lon]) => [lon, lat])
 
 export function ChartView({ fix, tows, liveTow, follow }: { fix: Fix | null; tows: Tow[]; liveTow: Tow | null; follow: boolean }) {
@@ -40,7 +21,7 @@ export function ChartView({ fix, tows, liveTow, follow }: { fix: Fix | null; tow
   const ready = useRef(false)
 
   useEffect(() => {
-    const m = new maplibregl.Map({ container: el.current!, style, center: [-1.2, 57.8], zoom: 7.5, attributionControl: { compact: true } })
+    const m = new maplibregl.Map({ container: el.current!, style: chartStyle(), center: [-1.2, 57.8], zoom: 7.5, maxZoom: 16, attributionControl: { compact: true } })
     m.addControl(new maplibregl.NavigationControl({ visualizePitch: false }), 'top-right')
     m.addControl(new maplibregl.ScaleControl({ unit: 'nautical' }), 'bottom-left')
     m.on('load', () => {
@@ -91,5 +72,40 @@ export function ChartView({ fix, tows, liveTow, follow }: { fix: Fix | null; tow
     return () => { m.off('skipper:data', draw) }
   }, [tows, liveTow, fix])
 
-  return <div ref={el} className="chart" role="region" aria-label="Chart" />
+  // save the area on screen for use at sea with no signal
+  const [saving, setSaving] = useState<SaveProgress | null>(null)
+  const [saveMsg, setSaveMsg] = useState('')
+  const saveOffline = async () => {
+    const m = map.current
+    if (!m || saving) return
+    if (!('caches' in window)) { setSaveMsg('This browser cannot save charts'); return }
+    const b = m.getBounds()
+    const area = { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() }
+    const minZoom = Math.max(5, Math.floor(m.getZoom()) - 1)
+    // templates for both tile layers, so the limit is shared between them
+    const maxZoom = deepestZoomWithin(area, minZoom, 2000)
+    try {
+      setSaveMsg('')
+      setSaving({ done: 0, total: 1, failed: 0 })
+      const vector = await vectorTileTemplate(OPENFREEMAP_TILEJSON)
+      const r = await saveArea([vector, OPENSEAMAP_TILES], area, minZoom, maxZoom, setSaving)
+      setSaveMsg(r.failed ? `Saved, but ${r.failed} tiles failed. Try again on better Wi-Fi.` : `Chart saved for this area (zoom ${minZoom} to ${maxZoom})`)
+    } catch (e) {
+      setSaveMsg(`Could not save the chart: ${(e as Error).message}`)
+    } finally {
+      setSaving(null)
+    }
+  }
+
+  return (
+    <>
+      <div ref={el} className="chart" role="region" aria-label="Chart" />
+      <div className="offline">
+        <button className="small" onClick={saveOffline} disabled={!!saving}>
+          {saving ? `Saving chart ${Math.round((100 * saving.done) / saving.total)}%` : 'Save chart for offline'}
+        </button>
+        {saveMsg && <span className="sub">{saveMsg}</span>}
+      </div>
+    </>
+  )
 }
