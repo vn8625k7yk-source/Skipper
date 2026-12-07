@@ -101,3 +101,33 @@ describe('ports', () => {
     expect(await new TripService(db, 'other-vessel').ports()).not.toContain('Lerwick')
   })
 })
+
+describe('fast and obstructions', () => {
+  it('marks a fast on the tow, logs when free, warns near it next time, and keeps edits', async () => {
+    const trip = await svc.startTrip({ at: T0 })
+    await expect(svc.fast(fix(5, 57.9))).rejects.toThrow(/tow in the water/)
+    await svc.shoot(fix(10, 57.9))
+    const o = await svc.fast({ ...fix(40, 57.91), sog: 0.4 }, 'peter')
+    expect(o).toMatchObject({ kind: 'Came fast', trip_id: trip.id, name: 'Fast · trip 1 tow 1', lat: 57.91 })
+    const free = await svc.freed(o.id, T0 + 65 * 60_000)
+    expect((free.freed_at! - free.marked_at) / 60_000).toBe(25)
+    await svc.updateObstruction({ ...free, name: ' Rock south of wreck ', kind: 'Rock / hard ground', lat: 57.912, depth: '64 fm', notes: 'Came free going astern' })
+    await expect(svc.updateObstruction({ ...free, name: '' })).rejects.toThrow(/name/)
+    const near = await svc.obstructionsNear(fix(200, 57.92))
+    expect(near.map(x => x.o.name)).toEqual(['Rock south of wreck'])
+    expect(near[0].nm).toBeLessThan(1)
+    await svc.deleteObstruction(o.id)
+    expect(await svc.obstructions()).toEqual([])
+  })
+
+  it('keeps the skipper\'s species and grades, and refuses mistakes', async () => {
+    const c = await svc.catalog()
+    expect(c.species[0].name).toBe('Nephrops')
+    c.species.push({ name: 'Lemon sole', unit: 'box', kg_per_unit: 35, in_use: true, grades: [{ name: 'Small', price_per_kg: 6 }] })
+    await svc.saveCatalog(c)
+    expect((await svc.catalog()).species.at(-1)!.grades[0].name).toBe('Small')
+    c.species[2].grades.push({ name: 'sprag', price_per_kg: 4 })
+    await expect(svc.saveCatalog(c)).rejects.toThrow(/twice/)
+    expect(await new TripService(db, 'other').catalog()).not.toEqual(await svc.catalog())
+  })
+})

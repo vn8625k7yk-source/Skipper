@@ -59,3 +59,16 @@ button.link { background: none; border: 0; padding: 0; color: var(--sea); text-t
 .boat { pointer-events: none }
 .offline { position: absolute; right: 10px; bottom: 34px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; z-index: 2 }
 .offline .sub { background: rgba(7, 21, 38, .85); padding: 2px 8px; border-radius: 6px; font-size: 12px }
+.fasthaul { display: grid; grid-template-columns: 1fr 2fr; gap: 10px; margin-top: 10px }
+button.fast { background: #ff9f43; color: #2a1400; border-color: #ff9f43; font-size: 24px; padding: 16px }
+.obscard { border-color: #ff6b6b }
+.warn { color: var(--warn, #f2c94c); margin: 6px 0 }
+.settingsmain { padding: 16px; max-width: 1000px; margin: 0 auto; width: 100% }
+.settings { display: flex; flex-direction: column; gap: 12px }
+.settab { width: 100%; border-collapse: collapse } .settab td { padding: 4px 6px } .settab input:not([type=checkbox]), .settab select { width: 100% }
+.settings input.num { max-width: 90px }
+.spblock { border-top: 1px solid var(--line); padding: 10px 0 } .spblock.off { opacity: .55 }
+.gradechips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center }
+.gchip { display: flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: 10px; padding: 3px 4px 3px 8px }
+.gchip input { width: 92px } .gchip input[type=number] { width: 62px }
+.chartlayers { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 10px }
