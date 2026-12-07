@@ -6,6 +6,9 @@ import { SkipperDB, uuid, type Tow, type Trip } from './db/local'
 import { TripService } from './trips/trips'
 import { DEFAULT_PORTS } from './trips/ports'
 import { currentSegment, modeTotals, type ActivitySegment } from './trips/activity'
+import { OBSTRUCTION_KINDS, nearObstructions, type Obstruction } from './trips/obstructions'
+import { SettingsPage } from './settings/SettingsPage'
+import { defaultLayers, pickYear, showTrip, towsToShow, tripYears, tripsInYear, type ChartLayers } from './map/layers'
 import { ChartView } from './map/ChartView'
 import { conditionsAt } from './conditions/conditions'
 import { pushOutbox, supabase } from './sync/sync'
@@ -42,6 +45,11 @@ export function App() {
   const [msg, setMsg] = useState<string | null>(null)
   const [showRaw, setShowRaw] = useState(false)
   const [now, setNow] = useState(Date.now())
+  const [layers, setLayersState] = useState<ChartLayers>(() => { try { return { ...defaultLayers(), ...JSON.parse(localStorage.getItem('skipper-layers') ?? '{}') } } catch { return defaultLayers() } })
+  const setLayers = (l: ChartLayers) => { setLayersState(l); try { localStorage.setItem('skipper-layers', JSON.stringify(l)) } catch { /* private window */ } }
+  const [page, setPage] = useState<'wheel' | 'settings'>('wheel')
+  const [editObs, setEditObs] = useState<Obstruction | null>(null)
+  const [sureDelete, setSureDelete] = useState(false)
 
   useEffect(() => gps.subscribe(setG), [])
   useEffect(() => { if (!msg) return; const id = setTimeout(() => setMsg(null), 3500); return () => clearTimeout(id) }, [msg])
@@ -60,6 +68,9 @@ export function App() {
   const ports = useLive<string[]>(() => svc.ports(), [svc], DEFAULT_PORTS)
   const activity = useLive<ActivitySegment[]>(() => (trip ? svc.activityFor(trip.id) : Promise.resolve([])), [trip?.id], [])
   const mode = currentSegment(activity)
+  const obstructions = useLive<Obstruction[]>(() => svc.obstructions(), [svc], [])
+  const history = useLive(() => svc.history(), [svc], { trips: [] as Trip[], tows: [] as Tow[] })
+  const chartTows = towsToShow(history.tows, history.trips, layers)
 
   // try to upload every minute when online
   useEffect(() => {
@@ -76,6 +87,24 @@ export function App() {
   const stale = fixAge !== null && fixAge > 10
   const tideNow = conditionsAt(clock)
   const split = modeTotals(activity, clock)
+  const towFasts = liveTow ? obstructions.filter(o => o.tow_id === liveTow.id) : []
+  const warnings = fix ? nearObstructions([fix.lat, fix.lon], obstructions, undefined, towFasts.map(o => o.id)).slice(0, 2) : []
+  const openObs = (o: Obstruction) => { setEditObs({ ...o }); setSureDelete(false) }
+  const obsEditor = editObs && (
+    <form className="card obscard" onSubmit={e => { e.preventDefault(); run(async () => { await svc.updateObstruction(editObs); setEditObs(null); setMsg(`${editObs.name.trim()} saved`) }) }}>
+      <div className="row"><span className="label">⚠ Obstruction · {new Date(editObs.marked_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+        <button type="button" className="ghost small" onClick={() => setEditObs(null)}>Close</button></div>
+      <p className="sub">{formatPosition(editObs.lat, editObs.lon)}. <strong>Tap the chart to move the marker</strong> to where the gear came fast.</p>
+      <div className="field"><label htmlFor="ob-name">Name</label><input id="ob-name" value={editObs.name} maxLength={60} onChange={e => setEditObs({ ...editObs, name: e.target.value })} /></div>
+      <div className="field"><label htmlFor="ob-kind">What is it</label>
+        <select id="ob-kind" value={editObs.kind} onChange={e => setEditObs({ ...editObs, kind: e.target.value as Obstruction['kind'] })}>{OBSTRUCTION_KINDS.map(k => <option key={k}>{k}</option>)}</select></div>
+      <div className="field"><label htmlFor="ob-depth">Depth</label><input id="ob-depth" placeholder="e.g. 62 fm" value={editObs.depth ?? ''} onChange={e => setEditObs({ ...editObs, depth: e.target.value || null })} /></div>
+      <div className="field"><label htmlFor="ob-dmg">Damage to gear</label><input id="ob-dmg" placeholder="e.g. lost a door, torn belly" value={editObs.damage ?? ''} onChange={e => setEditObs({ ...editObs, damage: e.target.value || null })} /></div>
+      <div className="field"><label htmlFor="ob-notes">Notes</label><textarea id="ob-notes" rows={3} placeholder="How you came free, what to avoid next time" value={editObs.notes ?? ''} onChange={e => setEditObs({ ...editObs, notes: e.target.value || null })} /></div>
+      <div className="row gap"><button className="primary" type="submit">Save</button>
+        <button type="button" className="danger small" onClick={() => { if (!sureDelete) { setSureDelete(true); return } run(async () => { await svc.deleteObstruction(editObs.id); setEditObs(null); setMsg('Obstruction deleted') }) }}>{sureDelete ? 'Tap again to delete' : 'Delete'}</button></div>
+    </form>
+  )
 
   const portPicker = (id: string, label: string) => (
     <div className="field"><label htmlFor={id}>{label}</label>
@@ -99,29 +128,51 @@ export function App() {
         <div className="status">
           <span className={`pill ${mode?.mode === 'steaming' ? 'steam' : trip ? 'sea' : ''}`}>{trip ? `${mode?.mode === 'fishing' ? 'Fishing' : 'Steaming'} · ${hm(clock - (mode?.started_at ?? trip.started_at))} · trip ${trip.number}` : 'In port'}</span>
           {liveTow && <span className="pill tow">Towing · tow {liveTow.number}</span>}
+          <button className="ghost small" onClick={() => setPage(page === 'settings' ? 'wheel' : 'settings')}>{page === 'settings' ? 'Wheelhouse' : 'Settings'}</button>
         </div>
       </header>
 
-      <main className="wheel">
+      {page === 'settings' ? <main className="settingsmain"><SettingsPage svc={svc} onDone={m => setMsg(m)} /></main> : <main className="wheel">
         <section className="chartwrap">
-          <ChartView fix={fix} tows={tows} liveTow={liveTow ? { ...liveTow, track: liveTrack } : null} follow={follow} />
+          <ChartView fix={fix} tows={chartTows} liveTow={liveTow ? { ...liveTow, track: liveTrack } : null} follow={follow}
+            obstructions={layers.obstructions ? obstructions : obstructions.filter(o => o.id === editObs?.id)} selectedObstruction={editObs?.id ?? null}
+            onObstructionClick={id => { const o = obstructions.find(x => x.id === id); if (o) openObs(o) }}
+            onMapClick={editObs ? (lat, lon) => setEditObs({ ...editObs, lat, lon }) : undefined} />
           <div className="hud mono">
             {fix ? <>{formatPosition(fix.lat, fix.lon)}<br />SOG {fix.sog?.toFixed(1) ?? '–'} kn · COG {fix.cog != null ? String(Math.round(fix.cog)).padStart(3, '0') + '°' : '–'}</> : 'No GPS fix'}
             {g.quality && <><br />{g.quality.satellites} sats{g.quality.hdop != null && ` · HDOP ${g.quality.hdop}`}</>}
             {stale && <><br /><span className="bad">Fix {fixAge}s old</span></>}
             <br /><span className="accent">{tideNow.tide_label}</span> · {tideNow.moon_phase}
           </div>
+          <div className="chartlayers">
+            <button className={`small ${layers.tows ? 'on' : ''}`} aria-pressed={layers.tows} onClick={() => setLayers({ ...layers, tows: !layers.tows })}>Tows {layers.tows ? 'on' : 'off'}</button>
+            <label>Year <select value={String(layers.year)} disabled={!layers.tows} onChange={e => setLayers(pickYear(layers, e.target.value === 'all' ? 'all' : +e.target.value))}>
+              <option value="all">All years</option>{tripYears(history.trips).map(y => <option key={y} value={y}>{y}</option>)}</select></label>
+            <label>Trip <select value={layers.trip} disabled={!layers.tows} onChange={e => setLayers({ ...layers, trip: e.target.value })}>
+              <option value="all">All trips</option>{tripsInYear(history.trips, layers.year).map(t => <option key={t.id} value={t.id}>Trip {t.number} · {new Date(t.started_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: layers.year === 'all' ? 'numeric' : undefined })}{t.ended_at ? '' : ' (now)'}</option>)}</select></label>
+            <span className="sub">{chartTows.filter(t => t.haul_at).length} tows</span>
+            <button className={`small ${layers.obstructions ? 'on' : ''}`} aria-pressed={layers.obstructions} onClick={() => setLayers({ ...layers, obstructions: !layers.obstructions })}>Fasteners {layers.obstructions ? 'on' : 'off'}</button>
+          </div>
           <label className="follow"><input type="checkbox" checked={follow} onChange={e => setFollow(e.target.checked)} /> Follow boat</label>
         </section>
 
         <aside className="side">
+          {obsEditor}
+          {warnings.map(w => <p key={w.o.id} className="warn">⚠ {w.o.name} ({w.o.kind}) {w.nm.toFixed(1)} nm away</p>)}
           {trip ? (
             liveTow ? (
               <div className="card towstat">
                 <div className="row"><span className="label">Tow {liveTow.number} in the water</span><span className="mono accent">{hm(clock - liveTow.shoot_at)}</span></div>
                 <p className="sub">Shot {new Date(liveTow.shoot_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} at {formatPosition(...liveTow.shoot_position)}</p>
                 {liveTow.shoot_conditions && <p className="sub">{liveTow.shoot_conditions.tide_label} · {liveTow.shoot_conditions.days_since_springs} days since springs, {liveTow.shoot_conditions.days_since_neaps} since neaps</p>}
-                <button className="haul" disabled={!fix} onClick={() => run(() => svc.haul(fix!), `Tow ${liveTow.number} hauled`)}>Haul</button>
+                {towFasts.map(o => (
+                  <p key={o.id} className="warn">Came fast {new Date(o.marked_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
+                    {o.freed_at ? ` · free after ${hm(o.freed_at - o.marked_at)}` : <> <button className="small" onClick={() => run(() => svc.freed(o.id, clock), 'Logged: came free')}>We're free</button></>}</p>
+                ))}
+                <div className="fasthaul">
+                  <button className="fast" disabled={!fix} onClick={() => run(async () => { const o = await svc.fast(fix!); openObs(o); setMsg('Fast marked on the chart. Edit the details when you can.') })}>Fast</button>
+                  <button className="haul" disabled={!fix} onClick={() => run(() => svc.haul(fix!), `Tow ${liveTow.number} hauled`)}>Haul</button>
+                </div>
               </div>
             ) : (
               <button className="shoot" disabled={!fix} onClick={() => run(() => svc.shoot(fix!), `Tow ${tows.length + 1} shot`)}>Shoot</button>
@@ -130,7 +181,7 @@ export function App() {
             <div className="card">
               <span className="label">New trip</span>
               {portPicker('dep', 'Departure port')}
-              <button className="primary" disabled={newPort != null} onClick={() => run(() => svc.startTrip({ departurePort: port, at: clock }), 'Trip started. Safe fishing.')}>Start trip</button>
+              <button className="primary" disabled={newPort != null} onClick={() => run(async () => { const t = await svc.startTrip({ departurePort: port, at: clock }); setLayers(showTrip(layers, t)) }, 'Trip started. Safe fishing.')}>Start trip</button>
             </div>
           )}
 
@@ -176,8 +227,9 @@ export function App() {
             <p className="sub">{supabase ? 'Uploads automatically when online.' : 'Not set up yet. Everything is kept on this computer.'}</p>
             {supabase && <button className="ghost" onClick={() => run(async () => { const r = await pushOutbox(db); if (r.error) throw new Error(r.error); setMsg(`Uploaded ${r.sent}`) })}>Sync now</button>}
           </div>
+          {fix && !liveTow && <button className="link" onClick={() => run(async () => openObs(await svc.markObstruction({ lat: fix.lat, lon: fix.lon }, null, clock)))}>Mark an obstruction here</button>}
         </aside>
-      </main>
+      </main>}
       {msg && <div className="toast" role="status" onClick={() => setMsg(null)}>{msg}</div>}
     </div>
   )

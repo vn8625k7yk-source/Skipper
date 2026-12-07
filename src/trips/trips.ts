@@ -3,6 +3,8 @@ import { trackLengthNm, type LatLon } from '../gps/geo'
 import { type SkipperDB, type SyncTable, type Trip, type Tow, uuid } from '../db/local'
 import { DEFAULT_MODE_SETTINGS, SteamWatch, currentSegment, type ActivitySegment, type Mode, type ModeSettings } from './activity'
 import { findPort, portList, tidyPortName } from './ports'
+import { checkObstruction, nearObstructions, type Obstruction } from './obstructions'
+import { DEFAULT_CATALOG, checkCatalog, type Catalog } from '../settings/catalog'
 import { conditionsAt } from '../conditions/conditions'
 
 /** How often a position is logged: every 30 s at sea, every 15 s while a tow is in the water. */
@@ -37,6 +39,81 @@ export class TripService {
     })
   }
 
+  obstructions() {
+    return this.db.obstructions.where('vessel_id').equals(this.vesselId).toArray()
+  }
+
+  /** Obstructions within a mile of here, nearest first, for the warning when shooting or towing. */
+  async obstructionsNear(fix: Fix, ignore: string[] = []) {
+    return nearObstructions([fix.lat, fix.lon], await this.obstructions(), undefined, ignore)
+  }
+
+  /** The Fast button: marks where the gear came fast on the tow in the water. The skipper edits it after. */
+  async fast(fix: Fix, by: string | null = null) {
+    const trip = await this.activeTrip()
+    const tow = trip && await this.activeTow(trip.id)
+    if (!trip || !tow) throw new Error('Fast is for a tow in the water.')
+    const o: Obstruction = {
+      id: uuid(), vessel_id: this.vesselId, lat: fix.lat, lon: fix.lon, kind: 'Came fast',
+      name: `Fast · trip ${trip.number} tow ${tow.number}`, depth: null, damage: null, notes: null,
+      trip_id: trip.id, tow_id: tow.id, marked_at: fix.at, freed_at: null, marked_by: by,
+    }
+    await this.putObstruction(o)
+    await this.logPosition(fix, true)
+    return o
+  }
+
+  /** "We're free": records how long the gear was fast. */
+  async freed(id: string, at = Date.now()) {
+    const o = await this.db.obstructions.get(id)
+    if (!o) throw new Error('That obstruction is not on the chart.')
+    return this.putObstruction({ ...o, freed_at: Math.max(o.marked_at, at) })
+  }
+
+  /** Marks an obstruction anywhere (e.g. one heard about on the radio). */
+  markObstruction(pos: { lat: number; lon: number }, by: string | null = null, at = Date.now()) {
+    return this.putObstruction({ id: uuid(), vessel_id: this.vesselId, lat: pos.lat, lon: pos.lon, kind: 'Other', name: 'Obstruction',
+      depth: null, damage: null, notes: null, trip_id: null, tow_id: null, marked_at: at, freed_at: null, marked_by: by })
+  }
+
+  /** Saves the skipper's edits: name, what it is, depth, damage, notes, or a moved position. */
+  async updateObstruction(o: Obstruction) {
+    const err = checkObstruction(o)
+    if (err) throw new Error(err)
+    return this.putObstruction({ ...o, name: o.name.trim() })
+  }
+
+  async deleteObstruction(id: string) {
+    await this.db.transaction('rw', this.db.obstructions, this.db.outbox, async () => {
+      await this.db.obstructions.delete(id)
+      await this.db.outbox.add({ table: 'obstructions', op: 'delete', row: { id }, queued_at: Date.now(), attempts: 0 })
+    })
+  }
+
+  private async putObstruction(o: Obstruction) {
+    await this.db.transaction('rw', this.db.obstructions, this.db.outbox, async () => {
+      await this.db.obstructions.put(o)
+      await this.queue('obstructions', o)
+    })
+    return o
+  }
+
+  /** The skipper's species, grades, markets and cost categories (the starting set until changed). */
+  async catalog(): Promise<Catalog> {
+    return (await this.db.catalog.get(this.vesselId))?.catalog ?? structuredClone(DEFAULT_CATALOG)
+  }
+
+  async saveCatalog(c: Catalog) {
+    const err = checkCatalog(c)
+    if (err) throw new Error(err)
+    const row = { vessel_id: this.vesselId, catalog: c, updated_at: Date.now() }
+    await this.db.transaction('rw', this.db.catalog, this.db.outbox, async () => {
+      await this.db.catalog.put(row)
+      await this.queue('vessel_catalog', row)
+    })
+    return c
+  }
+
   /** Ports for the departure and landing lists: built-in ones plus any this vessel added. */
   async ports() {
     const added = await this.db.ports.where('vessel_id').equals(this.vesselId).sortBy('added_at')
@@ -63,6 +140,14 @@ export class TripService {
   async activeTow(tripId: string) {
     return (await this.db.tows.where('trip_id').equals(tripId).toArray()).find(t => t.haul_at === null)
   }
+  /** Every trip and tow for this vessel, for the chart's year and trip pickers. */
+  async history() {
+    const trips = await this.db.trips.where('vessel_id').equals(this.vesselId).toArray()
+    const ids = trips.map(t => t.id)
+    const tows = ids.length ? await this.db.tows.where('trip_id').anyOf(ids).toArray() : []
+    return { trips, tows }
+  }
+
   towsFor(tripId: string) {
     return this.db.tows.where('trip_id').equals(tripId).sortBy('number')
   }

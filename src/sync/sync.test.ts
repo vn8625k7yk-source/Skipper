@@ -13,6 +13,12 @@ function fakeClient(failOn?: string) {
         calls.push({ table, rows, onConflict: o.onConflict })
         return { error: table === failOn ? { message: 'offline' } : null }
       },
+      delete: () => ({
+        in: async (_col: string, ids: string[]) => {
+          calls.push({ table: `${table}:delete`, rows: ids })
+          return { error: table === failOn ? { message: 'offline' } : null }
+        },
+      }),
     }),
   }
 }
@@ -58,5 +64,26 @@ describe('outbox upload', () => {
     expect(res.error).toBe('offline')
     expect(res.left).toBe(2) // the trip and its first steaming segment
     expect((await db.outbox.toArray()).find(i => i.table === 'trips')!.attempts).toBe(1)
+  })
+
+  it('sends obstructions and settings, and deletes in order', async () => {
+    const db = new SkipperDB(`t-${Math.random()}`)
+    const svc = new TripService(db, 'v1')
+    await svc.startTrip({ at: T0 })
+    await svc.shoot({ at: T0 + 60e3, lat: 57.9, lon: -0.9, sog: 3, cog: 60 })
+    const o = await svc.fast({ at: T0 + 600e3, lat: 57.91, lon: -0.9, sog: 0.5, cog: 60 })
+    const c = await svc.catalog(); c.species[0].grades.push({ name: 'D', price_per_kg: 5 }); await svc.saveCatalog(c)
+    const gone = await svc.markObstruction({ lat: 58, lon: -1 })
+    await svc.deleteObstruction(gone.id)
+    const client = fakeClient()
+    await pushOutbox(db, client as any)
+    const tables = client.calls.map(x => x.table)
+    expect(tables.indexOf('vessel_catalog')).toBeLessThan(tables.indexOf('trips'))
+    expect(tables.slice(-3, -1)).toEqual(['obstructions', 'obstructions:delete'])
+    const sentObs = client.calls.find(x => x.table === 'obstructions')!.rows
+    expect(sentObs.map(r => r.id)).toEqual([o.id, gone.id])
+    expect(sentObs[0].marked_at).toBe('2026-11-30T06:10:00.000Z')
+    expect(client.calls.find(x => x.table === 'obstructions:delete')!.rows).toEqual([gone.id])
+    expect(await db.outbox.count()).toBe(0)
   })
 })

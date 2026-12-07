@@ -3,6 +3,7 @@ import maplibregl, { type GeoJSONSource } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import type { Fix } from '../gps/nmea'
 import type { Tow } from '../db/local'
+import type { Obstruction } from '../trips/obstructions'
 import type { LatLon } from '../gps/geo'
 import { chartStyle, OPENFREEMAP_TILEJSON, OPENSEAMAP_TILES } from './style'
 import { deepestZoomWithin, saveArea, vectorTileTemplate, type SaveProgress } from './offline'
@@ -14,7 +15,13 @@ import { deepestZoomWithin, saveArea, vectorTileTemplate, type SaveProgress } fr
  */
 const line = (coords: LatLon[]) => coords.map(([lat, lon]) => [lon, lat])
 
-export function ChartView({ fix, tows, liveTow, follow }: { fix: Fix | null; tows: Tow[]; liveTow: Tow | null; follow: boolean }) {
+export function ChartView({ fix, tows, liveTow, follow, obstructions = [], selectedObstruction = null, onObstructionClick, onMapClick }: {
+  fix: Fix | null; tows: Tow[]; liveTow: Tow | null; follow: boolean
+  obstructions?: Obstruction[]; selectedObstruction?: string | null
+  onObstructionClick?: (id: string) => void; onMapClick?: (lat: number, lon: number) => void
+}) {
+  const handlers = useRef({ onObstructionClick, onMapClick })
+  handlers.current = { onObstructionClick, onMapClick }
   const el = useRef<HTMLDivElement>(null)
   const map = useRef<maplibregl.Map | null>(null)
   const boat = useRef<maplibregl.Marker | null>(null)
@@ -29,6 +36,20 @@ export function ChartView({ fix, tows, liveTow, follow }: { fix: Fix | null; tow
       m.addSource('live', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } })
       m.addLayer({ id: 'tows', type: 'line', source: 'tows', paint: { 'line-color': '#4fd18b', 'line-width': 3, 'line-opacity': 0.9 }, layout: { 'line-cap': 'round' } })
       m.addLayer({ id: 'live', type: 'line', source: 'live', paint: { 'line-color': '#f2b53a', 'line-width': 3, 'line-dasharray': [2, 1.5] } })
+      // obstructions: a small red ring with an x, and its name
+      m.addSource('obs', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } })
+      m.addLayer({ id: 'obs', type: 'circle', source: 'obs', paint: {
+        'circle-radius': ['case', ['get', 'sel'], 7, 5], 'circle-color': 'rgba(255,107,107,0.18)',
+        'circle-stroke-color': '#ff6b6b', 'circle-stroke-width': ['case', ['get', 'sel'], 2, 1.5] } })
+      m.addLayer({ id: 'obs-x', type: 'symbol', source: 'obs', layout: { 'text-field': '×', 'text-size': 12, 'text-allow-overlap': true, 'text-ignore-placement': true }, paint: { 'text-color': '#ff6b6b' } })
+      m.addLayer({ id: 'obs-name', type: 'symbol', source: 'obs', layout: { 'text-field': ['get', 'name'], 'text-size': 10, 'text-anchor': 'left', 'text-offset': [0.9, 0], 'text-optional': true }, paint: { 'text-color': '#ffb4b4', 'text-halo-color': '#071526', 'text-halo-width': 1 } })
+      m.on('click', e => {
+        const hit = m.queryRenderedFeatures([[e.point.x - 8, e.point.y - 8], [e.point.x + 8, e.point.y + 8]], { layers: ['obs'] })[0]
+        if (hit) handlers.current.onObstructionClick?.(String(hit.properties.id))
+        else handlers.current.onMapClick?.(e.lngLat.lat, e.lngLat.lng)
+      })
+      m.on('mouseenter', 'obs', () => { m.getCanvas().style.cursor = 'pointer' })
+      m.on('mouseleave', 'obs', () => { m.getCanvas().style.cursor = '' })
       ready.current = true
       m.fire('skipper:data')
     })
@@ -71,6 +92,22 @@ export function ChartView({ fix, tows, liveTow, follow }: { fix: Fix | null; tow
     m.on('skipper:data', draw)
     return () => { m.off('skipper:data', draw) }
   }, [tows, liveTow, fix])
+
+  // obstructions
+  useEffect(() => {
+    const m = map.current
+    if (!m) return
+    const draw = () => {
+      if (!ready.current) return
+      ;(m.getSource('obs') as GeoJSONSource).setData({
+        type: 'FeatureCollection',
+        features: obstructions.map(o => ({ type: 'Feature', properties: { id: o.id, name: o.name, sel: o.id === selectedObstruction }, geometry: { type: 'Point', coordinates: [o.lon, o.lat] } })),
+      })
+    }
+    draw()
+    m.on('skipper:data', draw)
+    return () => { m.off('skipper:data', draw) }
+  }, [obstructions, selectedObstruction])
 
   // save the area on screen for use at sea with no signal
   const [saving, setSaving] = useState<SaveProgress | null>(null)

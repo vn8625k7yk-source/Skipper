@@ -141,3 +141,19 @@ Skippers and owners photo a new vessel certificate (survey, liferaft, HRU, EPIRB
 ## Client DPR forms
 
 `dpr_forms` keeps a client's own daily report form (for example "Brown & May DPR") with its mailing list. Daily reports keep the answers, which form, and when and to whom they were sent. Sending from the app needs an email service (for example Resend) and a sending domain, still to set up.
+
+## Fast button and obstructions
+
+While a tow is in the water, **Fast** drops an obstruction where the boat is and opens it for editing. The skipper can set the name, what it is, depth, damage and notes, and tap the chart to move it. "We're free" records how long the gear was fast. Obstructions stay on the chart, and a warning shows within 1 nm. Data is in `obstructions`, with `obstructions_near()` for the same check on the server. Code: `src/trips/obstructions.ts`, `TripService.fast/freed/updateObstruction`.
+
+## Settings (species, grades, markets, costs)
+
+Skippers set their species (box or basket, kg per unit, in use) and give each its own grades with a £/kg. Cod starts as Sprag, Med, Big, Small, Baby, Robbie, and Haddock as Pinger, Good Seed, Seed, Chipper, Metro, Round. Markets are a % of the usual price, and there are also cost categories. Saved per vessel in `vessel_catalog`. Code: `src/settings`.
+
+## Chart layers
+
+Under the chart: tows on/off, year, trip and fasteners on/off. AIS is to come. A tow in the water always shows. Starting a trip shows just that trip. Code: `src/map/layers.ts`.
+
+## DPR PDFs
+
+Each daily report is made into a PDF, kept at `daily_progress_reports.pdf_path` in the private `dpr-pdfs` bucket, and attached when it is emailed. Sending from Skipper still needs an email service.

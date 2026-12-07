@@ -2,6 +2,8 @@ import Dexie, { type Table } from 'dexie'
 import type { LatLon } from '../gps/geo'
 import type { Conditions } from '../conditions/conditions'
 import type { ActivitySegment } from '../trips/activity'
+import type { Obstruction } from '../trips/obstructions'
+import type { Catalog } from '../settings/catalog'
 
 /**
  * On-device database. Everything is written here first so the wheelhouse keeps
@@ -61,12 +63,17 @@ export interface VesselPort {
 
 export type { ActivitySegment }
 
-export type SyncTable = 'trips' | 'tows' | 'trip_activity' | 'positions' | 'vessel_ports'
+/** The skipper's species, grades, markets and cost categories (one row per vessel). */
+export interface VesselCatalog { vessel_id: string; catalog: Catalog; updated_at: number }
+
+export type { Obstruction }
+
+export type SyncTable = 'trips' | 'tows' | 'trip_activity' | 'positions' | 'vessel_ports' | 'obstructions' | 'vessel_catalog'
 
 export interface OutboxItem {
   id?: number
   table: SyncTable
-  op: 'upsert'
+  op: 'upsert' | 'delete'
   row: Record<string, unknown>
   queued_at: number
   attempts: number
@@ -79,6 +86,8 @@ export class SkipperDB extends Dexie {
   outbox!: Table<OutboxItem, number>
   activity!: Table<ActivitySegment, string>
   ports!: Table<VesselPort, string>
+  obstructions!: Table<Obstruction, string>
+  catalog!: Table<VesselCatalog, string>
 
   constructor(name = 'skipper') {
     super(name)
@@ -91,6 +100,10 @@ export class SkipperDB extends Dexie {
     this.version(2).stores({
       activity: 'id, trip_id, started_at',
       ports: 'id, vessel_id',
+    })
+    this.version(3).stores({
+      obstructions: 'id, vessel_id',
+      catalog: 'vessel_id',
     })
   }
 }
